@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Configures and builds LibreOffice for Android arm64 from the source unpacked by
+# Configures and builds LibreOffice for one Android ABI from the source unpacked by
 # scripts/fetch-source.sh. The build is resumable: run it again and ccache turns the work
 # already done into cache hits.
 #
-# usage: scripts/build.sh <work-root> [time-budget-seconds]
+# usage: ANDROID_ABI=<abi> scripts/build.sh <work-root> [time-budget-seconds]
+#        Use one work root per ABI: LibreOffice builds in its source tree.
 # needs: ANDROID_SDK_ROOT with ndk;$ANDROID_NDK_VERSION, platforms;$ANDROID_PLATFORM and
 #        build-tools;$ANDROID_BUILD_TOOLS installed; JDK 17 on PATH; ccache.
 # exit:  0 finished, 124 stopped at the time budget (run again to continue), other = failure.
@@ -12,6 +13,8 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=../config/versions.env
 . "$REPO/config/versions.env"
+# shellcheck source=abi.sh
+. "$REPO/scripts/abi.sh"
 
 WORK=${1:?usage: build.sh <work-root> [time-budget-seconds]}
 BUDGET=${2:-0}
@@ -25,15 +28,17 @@ START=$(date +%s)
 [ -f "$NDK/source.properties" ] || { echo "error: NDK $ANDROID_NDK_VERSION not installed at $NDK" >&2; exit 1; }
 mkdir -p "$LOGS" "$WORK/tarballs"
 
-# LibreOffice's configure turns ccache off when its size limit is under 5 GB. The NDK is
-# reinstalled on every CI run, so compare compilers by content, not by modification time.
+# LibreOffice's configure turns ccache off when its size limit is under 1 GB (and only warns
+# under 5 GB). 4 GB per ABI keeps two ABIs and the sources inside GitHub's 10 GB cache limit.
+# The NDK is reinstalled on every CI run, so compare compilers by content, not modification time.
 export CCACHE_DIR="${CCACHE_DIR:-$WORK/ccache}"
-export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-7G}"
+export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-4G}"
 export CCACHE_COMPILERCHECK=content
 export CCACHE_BASEDIR="$WORK"
 ccache --zero-stats >/dev/null
 
-sed -e "s|@ANDROID_SDK@|$ANDROID_SDK_ROOT|" \
+sed -e "s|@DISTRO@|$LO_DISTRO|" \
+    -e "s|@ANDROID_SDK@|$ANDROID_SDK_ROOT|" \
     -e "s|@ANDROID_NDK@|$NDK|" \
     -e "s|@ANDROID_PACKAGE_NAME@|$ANDROID_PACKAGE_NAME|" \
     -e "s|@TARBALLS@|$WORK/tarballs|" \
@@ -48,6 +53,11 @@ if [ ! -f config_host.mk ]; then
     exit 1
   fi
   tail -n 30 "$LOGS/autogen.log"
+fi
+
+if ! grep -q "^export ANDROID_APP_ABI=$ANDROID_ABI\$" config_host.mk; then
+  echo "error: $SRC is configured for another ABI; use a separate work root per ABI" >&2
+  exit 1
 fi
 
 # Refuse to continue if a GPL-only component was enabled.

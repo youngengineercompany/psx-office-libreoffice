@@ -1,4 +1,4 @@
-# LibreOffice for Android (arm64), as built for PSX Office
+# LibreOffice for Android, as built for PSX Office
 
 This repository builds the LibreOffice core that PSX Office uses to open Word, PowerPoint, RTF
 and OpenDocument files on the phone, with no network access. It contains only build
@@ -12,9 +12,9 @@ See [NOTICE.md](NOTICE.md) for where to get the complete source code of any ship
 | Input | Value (pinned in [`config/versions.env`](config/versions.env)) |
 |---|---|
 | LibreOffice | 26.8.3.1 release tarball, SHA-256 and GPG signature checked (LibreOffice Build Team key `C2839ECA D9408FBE 9531C3E9 F434A1EF AFEEAEA3`, copy in [`config/`](config/)) |
-| Configuration | upstream distro `LibreOfficeAndroidAarch64` plus [`config/autogen.input.in`](config/autogen.input.in); poppler (GPL) stays disabled and the build refuses to continue if it is enabled |
-| Android NDK | 28.2.13676358 (native libraries are checked for 16 KB page alignment) |
-| ABI | arm64-v8a |
+| Configuration | upstream distro `LibreOfficeAndroidAarch64` (arm64-v8a) or `LibreOfficeAndroid` (armeabi-v7a), plus [`config/autogen.input.in`](config/autogen.input.in); poppler (GPL) stays disabled and the build refuses to continue if it is enabled |
+| Android NDK | 28.2.13676358 (64-bit libraries are checked for 16 KB page alignment) |
+| ABIs | arm64-v8a and armeabi-v7a, built separately |
 | Patches | [`patches/`](patches/): one change, which skips the upstream viewer app's lint step |
 
 Upstream's Android build links LibreOffice and its UNO components statically into one
@@ -24,12 +24,12 @@ bindings (`android/Bootstrap/src`).
 
 ## Outputs
 
-Each finished build publishes a GitHub release containing:
+Each ABI gets its own release. It contains:
 
-- `psx-lo-android-arm64-v8a-<version>.tar.zst`: `jniLibs/arm64-v8a/*.so`, `assets/`
+- `psx-lo-android-<abi>-<version>.tar.zst`: `jniLibs/<abi>/*.so`, `assets/`
   (including `assets/unpack/`, which the app copies to its data directory at first run),
   `java/` and `licenses/`
-- `psx-lo-android-arm64-v8a-<version>-symbols.tar.zst`: the unstripped `liblo-native-code.so`,
+- `psx-lo-android-<abi>-<version>-symbols.tar.zst`: the unstripped `liblo-native-code.so`,
   for native crash symbolication
 - `BUILDINFO.txt` and `SHA256SUMS`: inputs, patches, external source tarballs and checksums of
   every shipped library
@@ -40,10 +40,11 @@ Each finished build publishes a GitHub release containing:
 
 ### On GitHub Actions
 
-Run the **Build LibreOffice for Android (arm64)** workflow from the Actions tab. A full build
+Run the **Build LibreOffice for Android** workflow from the Actions tab and pick the ABI. A full build
 takes longer than one hosted job may run, so each run builds for about five and a half hours,
 saves its ccache, and starts the next run. The run that finishes packages and publishes the
-release. The first build needs two to four runs; builds after that reuse the cache.
+release. The first build needs two to four runs; builds after that reuse the cache. Each ABI
+is its own chain with its own cache, so both can build at the same time.
 
 ### On your own machine (Linux x86_64)
 
@@ -53,13 +54,15 @@ Android SDK with the NDK, platform and build-tools versions from `config/version
 
 ```sh
 export ANDROID_SDK_ROOT=/path/to/android-sdk
-scripts/fetch-source.sh "$PWD/work"   # download, verify, unpack, patch
-scripts/build.sh "$PWD/work"          # configure and build; run again to resume
-scripts/package.sh "$PWD/work" "$PWD/out"
+export ANDROID_ABI=arm64-v8a                      # or armeabi-v7a
+scripts/fetch-source.sh "$PWD/work-$ANDROID_ABI"  # download, verify, unpack, patch
+scripts/build.sh "$PWD/work-$ANDROID_ABI"         # configure and build; run again to resume
+scripts/package.sh "$PWD/work-$ANDROID_ABI" "$PWD/out"
 ```
 
 `scripts/build.sh` takes an optional time budget in seconds and exits with 124 when it stops at
-it. Running it again continues the build.
+it. Running it again continues the build. LibreOffice builds inside its source tree, so use
+one work directory per ABI.
 
 ## Licences
 

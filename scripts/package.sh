@@ -11,12 +11,14 @@
 #
 # The unstripped liblo-native-code.so goes into a separate symbols archive.
 #
-# usage: scripts/package.sh <work-root> <out-dir>
+# usage: ANDROID_ABI=<abi> scripts/package.sh <work-root> <out-dir>
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=../config/versions.env
 . "$REPO/config/versions.env"
+# shellcheck source=abi.sh
+. "$REPO/scripts/abi.sh"
 
 WORK=${1:?usage: package.sh <work-root> <out-dir>}
 OUT=${2:?usage: package.sh <work-root> <out-dir>}
@@ -52,20 +54,22 @@ cp "$SRC/instdir/NOTICE" "$PKG/licenses/LibreOffice-NOTICE.txt"
 cp "$REPO/NOTICE.md" "$PKG/licenses/BUILD-NOTICE.md"
 cp "$UNSTRIPPED" "$OUT/$NAME-symbols/"
 
-# Google Play requires 16 KB page alignment for native code (Android 15+ devices).
-echo "16 KB alignment:"
-BAD=0
-for so in "$PKG/jniLibs/$ANDROID_ABI/"*.so; do
-  MIN=$("$READELF" -lW "$so" | awk '$1 == "LOAD" { print $NF }' | while read -r a; do echo $(( a )); done | sort -n | head -n 1)
-  MIN=${MIN:-0}
-  if [ "$MIN" -lt 16384 ]; then
-    printf '  FAIL %-28s min LOAD align %d\n' "$(basename "$so")" "$MIN"
-    BAD=1
-  else
-    printf '  ok   %-28s min LOAD align %d\n' "$(basename "$so")" "$MIN"
-  fi
-done
-[ "$BAD" -eq 0 ] || { echo "error: a library is not 16 KB aligned" >&2; exit 1; }
+# Google Play requires 16 KB page alignment for 64-bit native code (Android 15+ devices).
+if [ "$NEEDS_16K" -eq 1 ]; then
+  echo "16 KB alignment:"
+  BAD=0
+  for so in "$PKG/jniLibs/$ANDROID_ABI/"*.so; do
+    MIN=$("$READELF" -lW "$so" | awk '$1 == "LOAD" { print $NF }' | while read -r a; do echo $(( a )); done | sort -n | head -n 1)
+    MIN=${MIN:-0}
+    if [ "$MIN" -lt 16384 ]; then
+      printf '  FAIL %-28s min LOAD align %d\n' "$(basename "$so")" "$MIN"
+      BAD=1
+    else
+      printf '  ok   %-28s min LOAD align %d\n' "$(basename "$so")" "$MIN"
+    fi
+  done
+  [ "$BAD" -eq 0 ] || { echo "error: a library is not 16 KB aligned" >&2; exit 1; }
+fi
 
 {
   echo "LibreOffice for Android, built for PSX Office"
@@ -79,7 +83,7 @@ done
   echo "build run           : ${GITHUB_RUN_ID:-local}"
   echo "built at (UTC)      : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "Android NDK         : $ANDROID_NDK_VERSION"
-  echo "ABI                 : $ANDROID_ABI"
+  echo "ABI                 : $ANDROID_ABI (distro $LO_DISTRO)"
   echo "application id      : $ANDROID_PACKAGE_NAME"
   echo
   echo "autogen.input:"

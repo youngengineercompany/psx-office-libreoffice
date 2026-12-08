@@ -1,11 +1,18 @@
-name: Build LibreOffice for Android (arm64)
+name: Build LibreOffice for Android
+run-name: LibreOffice ${{ inputs.abi || 'arm64-v8a' }}, run ${{ inputs.attempt || '1' }} of the chain
 
 # A full LibreOffice build takes longer than one GitHub-hosted job may run (6 hours). Each run
 # builds until its time budget, saves the compiler cache, and starts the next run, which turns
 # the finished work into cache hits and carries on. The run that finishes publishes a release.
+# Each ABI is its own chain with its own compiler cache; the chains can run at the same time.
 on:
   workflow_dispatch:
     inputs:
+      abi:
+        description: "Android ABI to build"
+        type: choice
+        options: [arm64-v8a, armeabi-v7a]
+        default: arm64-v8a
       attempt:
         description: "Run number in this build chain (set automatically when a run continues the build)"
         required: false
@@ -16,10 +23,12 @@ permissions:
   actions: write    # start the next run of the chain
 
 concurrency:
-  group: libreoffice-android
+  group: libreoffice-android-${{ inputs.abi || 'arm64-v8a' }}
   cancel-in-progress: false
 
 env:
+  ANDROID_ABI: ${{ inputs.abi || 'arm64-v8a' }}
+  GH_REPO: ${{ github.repository }}
   MAX_ATTEMPTS: "6"
   JOB_MINUTES: "350"
   RESERVE_MINUTES: "30"   # packaging, cache upload and release after the build stops
@@ -88,8 +97,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.WORK }}/ccache
-          key: lo-ccache-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
-          restore-keys: lo-ccache-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-
+          key: lo-ccache-${{ env.ANDROID_ABI }}-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
+          restore-keys: lo-ccache-${{ env.ANDROID_ABI }}-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-
 
       - name: Fetch and verify LibreOffice source
         run: scripts/fetch-source.sh "$WORK"
@@ -123,13 +132,31 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ env.WORK }}/ccache
-          key: lo-ccache-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
+          key: lo-ccache-${{ env.ANDROID_ABI }}-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
+
+      - name: Delete superseded caches
+        if: always() && steps.build.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP_CCACHE: lo-ccache-${{ env.ANDROID_ABI }}-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
+          KEEP_SOURCES: lo-sources-${{ env.LO_VERSION }}-${{ github.run_id }}
+        run: |
+          # GitHub keeps at most 10 GB of caches per repository. Only the newest cache of each
+          # chain is useful, so older ones go before they push another chain's cache out.
+          gh cache list --limit 100 --json id,key --jq '.[] | .key + " " + (.id | tostring)' |
+          while read -r key id; do
+            case "$key" in
+              "$KEEP_CCACHE"|"$KEEP_SOURCES") ;;
+              lo-ccache-"$ANDROID_ABI"-*|lo-ccache-[0-9]*|lo-sources-*)
+                gh cache delete "$id" && echo "deleted $key" ;;
+            esac
+          done
 
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-attempt-${{ inputs.attempt || '1' }}
+          name: logs-${{ env.ANDROID_ABI }}-attempt-${{ inputs.attempt || '1' }}
           path: |
             ${{ env.WORK }}/logs
             ${{ env.WORK }}/src/libreoffice-${{ env.LO_VERSION }}/config.log
@@ -147,7 +174,7 @@ jobs:
             echo "::error::build not finished after $MAX_ATTEMPTS runs"
             exit 1
           fi
-          gh workflow run build.yml --ref "$GITHUB_REF_NAME" -f attempt=$(( ATTEMPT + 1 ))
+          gh workflow run build.yml --ref "$GITHUB_REF_NAME" -f abi="$ANDROID_ABI" -f attempt=$(( ATTEMPT + 1 ))
           echo "started run $(( ATTEMPT + 1 )) of the build chain"
 
       - name: Package
@@ -171,7 +198,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="lo-$LO_VERSION-psx$GITHUB_RUN_NUMBER"
+          tag="lo-$LO_VERSION-$ANDROID_ABI-psx$GITHUB_RUN_NUMBER"
           tar -C "$WORK" -cf "$WORK/out/libreoffice-$LO_VERSION-external-sources.tar" tarballs
           (cd "$WORK/out" && sha256sum "libreoffice-$LO_VERSION-external-sources.tar" >> SHA256SUMS)
           tar -C "$GITHUB_WORKSPACE" -czf "$WORK/out/build-scripts-$GITHUB_SHA.tar.gz" \

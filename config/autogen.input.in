@@ -1,4 +1,4 @@
---with-distro=LibreOfficeAndroidAarch64
+--with-distro=@DISTRO@
 --with-android-sdk=@ANDROID_SDK@
 --with-android-ndk=@ANDROID_NDK@
 --with-android-package-name=@ANDROID_PACKAGE_NAME@
