@@ -1,0 +1,11 @@
+--with-distro=LibreOfficeAndroidAarch64
+--with-android-sdk=@ANDROID_SDK@
+--with-android-ndk=@ANDROID_NDK@
+--with-android-package-name=@ANDROID_PACKAGE_NAME@
+--with-external-tar=@TARBALLS@
+--with-parallelism=@JOBS@
+--with-vendor=PandaSoftX
+--enable-release-build
+--enable-ccache
+--without-doxygen
+--disable-online-update

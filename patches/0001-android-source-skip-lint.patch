@@ -1,0 +1,20 @@
+Skip the Android lint task in the LibreOffice Viewer build.
+
+Upstream runs lint with warningsAsErrors=true after assembling the APK. Lint findings in
+the upstream viewer app do not affect the native library or assets this build ships, and
+a new lint rule in the build tools must not fail a finished build. The APK is still
+assembled, so every asset-copy task still runs.
+
+Applies to: android/source/Makefile (MPL-2.0), LibreOffice 26.8.3.1.
+
+--- a/android/source/Makefile
++++ b/android/source/Makefile
+@@ -30,7 +30,7 @@
+ 
+ build-gradle: liboSettings.gradle.kts link-so
+ ifeq ($(ENABLE_JAVA),TRUE)
+-	if test "$$ENABLE_ANDROID_LOK" != "TRUE" ; then ../gradlew $(if $(verbose),--info) $(if $(versionCode),-PcmdVersionCode=$(versionCode)) assemble$(BUILD_VARIANT) lint$(BUILD_VARIANT)  ; fi
++	if test "$$ENABLE_ANDROID_LOK" != "TRUE" ; then ../gradlew $(if $(verbose),--info) $(if $(versionCode),-PcmdVersionCode=$(versionCode)) assemble$(BUILD_VARIANT) ; fi
+ endif
+ 
+ run:

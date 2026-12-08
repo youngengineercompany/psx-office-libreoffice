@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Configures and builds LibreOffice for Android arm64 from the source unpacked by
+# scripts/fetch-source.sh. The build is resumable: run it again and ccache turns the work
+# already done into cache hits.
+#
+# usage: scripts/build.sh <work-root> [time-budget-seconds]
+# needs: ANDROID_SDK_ROOT with ndk;$ANDROID_NDK_VERSION, platforms;$ANDROID_PLATFORM and
+#        build-tools;$ANDROID_BUILD_TOOLS installed; JDK 17 on PATH; ccache.
+# exit:  0 finished, 124 stopped at the time budget (run again to continue), other = failure.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=../config/versions.env
+. "$REPO/config/versions.env"
+
+WORK=${1:?usage: build.sh <work-root> [time-budget-seconds]}
+BUDGET=${2:-0}
+SRC="$WORK/src/libreoffice-$LO_VERSION"
+LOGS="$WORK/logs"
+: "${ANDROID_SDK_ROOT:?ANDROID_SDK_ROOT must point at the Android SDK}"
+NDK="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
+START=$(date +%s)
+
+[ -f "$SRC/.psx-patched" ] || { echo "error: run scripts/fetch-source.sh first" >&2; exit 1; }
+[ -f "$NDK/source.properties" ] || { echo "error: NDK $ANDROID_NDK_VERSION not installed at $NDK" >&2; exit 1; }
+mkdir -p "$LOGS" "$WORK/tarballs"
+
+# LibreOffice's configure turns ccache off when its size limit is under 5 GB. The NDK is
+# reinstalled on every CI run, so compare compilers by content, not by modification time.
+export CCACHE_DIR="${CCACHE_DIR:-$WORK/ccache}"
+export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-7G}"
+export CCACHE_COMPILERCHECK=content
+export CCACHE_BASEDIR="$WORK"
+ccache --zero-stats >/dev/null
+
+sed -e "s|@ANDROID_SDK@|$ANDROID_SDK_ROOT|" \
+    -e "s|@ANDROID_NDK@|$NDK|" \
+    -e "s|@ANDROID_PACKAGE_NAME@|$ANDROID_PACKAGE_NAME|" \
+    -e "s|@TARBALLS@|$WORK/tarballs|" \
+    -e "s|@JOBS@|$(nproc)|" \
+    "$REPO/config/autogen.input.in" > "$SRC/autogen.input"
+
+cd "$SRC"
+if [ ! -f config_host.mk ]; then
+  echo "configuring (log: $LOGS/autogen.log)"
+  if ! ./autogen.sh > "$LOGS/autogen.log" 2>&1; then
+    tail -n 60 "$LOGS/autogen.log"
+    exit 1
+  fi
+  tail -n 30 "$LOGS/autogen.log"
+fi
+
+# Refuse to continue if a GPL-only component was enabled.
+if grep -E '^export ENABLE_POPPLER=TRUE' config_host.mk; then
+  echo "error: poppler (GPL) is enabled" >&2
+  exit 1
+fi
+
+echo "fetching external sources (log: $LOGS/fetch.log)"
+if ! make fetch > "$LOGS/fetch.log" 2>&1; then
+  tail -n 60 "$LOGS/fetch.log"
+  exit 1
+fi
+
+TIMEOUT=()
+if [ "$BUDGET" -gt 0 ]; then
+  LEFT=$(( BUDGET - ($(date +%s) - START) ))
+  if [ "$LEFT" -le 300 ]; then
+    echo "time budget used up before make started"
+    exit 124
+  fi
+  TIMEOUT=(timeout --signal=TERM --kill-after=300 "$LEFT")
+  echo "building with a budget of $(( LEFT / 60 )) minutes (log: $LOGS/make.log)"
+else
+  echo "building (log: $LOGS/make.log)"
+fi
+
+set +e
+"${TIMEOUT[@]}" make build >> "$LOGS/make.log" 2>&1 &
+MAKE_PID=$!
+# Progress for the CI log: one line per finished module, not one per compiled file.
+tail -n 0 -F "$LOGS/make.log" 2>/dev/null | grep --line-buffered -E '^\[build (MOD|ALL|MAK)\]' &
+TAIL_PID=$!
+wait "$MAKE_PID"
+RC=$?
+kill "$TAIL_PID" 2>/dev/null
+set -e
+
+ccache --show-stats
+case "$RC" in
+  0)   echo "build finished" ;;
+  124|137) echo "build stopped at the time budget; run again to continue"; exit 124 ;;
+  *)   tail -n 120 "$LOGS/make.log"; echo "build failed (exit $RC)"; exit "$RC" ;;
+esac

@@ -1,0 +1,185 @@
+name: Build LibreOffice for Android (arm64)
+
+# A full LibreOffice build takes longer than one GitHub-hosted job may run (6 hours). Each run
+# builds until its time budget, saves the compiler cache, and starts the next run, which turns
+# the finished work into cache hits and carries on. The run that finishes publishes a release.
+on:
+  workflow_dispatch:
+    inputs:
+      attempt:
+        description: "Run number in this build chain (set automatically when a run continues the build)"
+        required: false
+        default: "1"
+
+permissions:
+  contents: write   # publish the release
+  actions: write    # start the next run of the chain
+
+concurrency:
+  group: libreoffice-android
+  cancel-in-progress: false
+
+env:
+  MAX_ATTEMPTS: "6"
+  JOB_MINUTES: "350"
+  RESERVE_MINUTES: "30"   # packaging, cache upload and release after the build stops
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: Record start time
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - name: Load pinned versions
+        run: grep -E '^[A-Z_]+=' config/versions.env >> "$GITHUB_ENV"
+
+      - name: Free disk space and choose the work directory
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /usr/local/share/powershell /usr/local/share/chromium /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/node_modules /opt/microsoft /opt/google
+          sudo rm -rf "$ANDROID_SDK_ROOT"/ndk/* "$ANDROID_SDK_ROOT"/ndk-bundle
+          df -h / /mnt
+          root_free=$(df --output=avail -B1G / | tail -n 1 | tr -d ' ')
+          mnt_free=$(df --output=avail -B1G /mnt | tail -n 1 | tr -d ' ')
+          if [ "$mnt_free" -gt "$root_free" ]; then
+            sudo mkdir -p /mnt/lo && sudo chown "$(id -u):$(id -g)" /mnt/lo && work=/mnt/lo
+          else
+            mkdir -p "$HOME/lo" && work="$HOME/lo"
+          fi
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$work/ccache" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install build dependencies
+        run: |
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get build-dep -y -q libreoffice
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
+            autoconf automake bison ccache flex gperf libtool make nasm pkg-config \
+            python3 python3-dev unzip xsltproc zip zstd gnupg
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;$ANDROID_NDK_VERSION" "platforms;$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" > /dev/null
+          cat "$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION/source.properties"
+
+      - name: Restore source downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.WORK }}/dl
+            ${{ env.WORK }}/tarballs
+          key: lo-sources-${{ env.LO_VERSION }}-${{ github.run_id }}
+          restore-keys: lo-sources-${{ env.LO_VERSION }}-
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.WORK }}/ccache
+          key: lo-ccache-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
+          restore-keys: lo-ccache-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-
+
+      - name: Fetch and verify LibreOffice source
+        run: scripts/fetch-source.sh "$WORK"
+
+      - name: Build
+        id: build
+        run: |
+          elapsed=$(( $(date +%s) - JOB_START ))
+          budget=$(( (JOB_MINUTES - RESERVE_MINUTES) * 60 - elapsed ))
+          set +e
+          scripts/build.sh "$WORK" "$budget"
+          rc=$?
+          set -e
+          case "$rc" in
+            0)   echo "status=done" >> "$GITHUB_OUTPUT" ;;
+            124) echo "status=continue" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "status=failed" >> "$GITHUB_OUTPUT"; exit "$rc" ;;
+          esac
+
+      - name: Save source downloads
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.WORK }}/dl
+            ${{ env.WORK }}/tarballs
+          key: lo-sources-${{ env.LO_VERSION }}-${{ github.run_id }}
+
+      - name: Save compiler cache
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.WORK }}/ccache
+          key: lo-ccache-${{ env.LO_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ github.run_id }}
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-attempt-${{ inputs.attempt || '1' }}
+          path: |
+            ${{ env.WORK }}/logs
+            ${{ env.WORK }}/src/libreoffice-${{ env.LO_VERSION }}/config.log
+            ${{ env.WORK }}/src/libreoffice-${{ env.LO_VERSION }}/autogen.input
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Continue in a new run
+        if: steps.build.outputs.status == 'continue'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTEMPT: ${{ inputs.attempt || '1' }}
+        run: |
+          if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
+            echo "::error::build not finished after $MAX_ATTEMPTS runs"
+            exit 1
+          fi
+          gh workflow run build.yml --ref "$GITHUB_REF_NAME" -f attempt=$(( ATTEMPT + 1 ))
+          echo "started run $(( ATTEMPT + 1 )) of the build chain"
+
+      - name: Package
+        if: steps.build.outputs.status == 'done'
+        run: scripts/package.sh "$WORK" "$WORK/out"
+
+      - name: Upload package
+        if: steps.build.outputs.status == 'done'
+        uses: actions/upload-artifact@v4
+        with:
+          name: psx-lo-android-${{ env.ANDROID_ABI }}-${{ env.LO_VERSION }}
+          path: |
+            ${{ env.WORK }}/out/*.tar.zst
+            ${{ env.WORK }}/out/SHA256SUMS
+            ${{ env.WORK }}/out/BUILDINFO.txt
+          compression-level: 0
+          retention-days: 90
+
+      - name: Publish release (binaries and the exact sources)
+        if: steps.build.outputs.status == 'done'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="lo-$LO_VERSION-psx$GITHUB_RUN_NUMBER"
+          tar -C "$WORK" -cf "$WORK/out/libreoffice-$LO_VERSION-external-sources.tar" tarballs
+          (cd "$WORK/out" && sha256sum "libreoffice-$LO_VERSION-external-sources.tar" >> SHA256SUMS)
+          tar -C "$GITHUB_WORKSPACE" -czf "$WORK/out/build-scripts-$GITHUB_SHA.tar.gz" \
+            --exclude=.git .
+          gh release create "$tag" \
+            --title "LibreOffice $LO_VERSION for Android $ANDROID_ABI (PSX Office build $GITHUB_RUN_NUMBER)" \
+            --notes-file "$WORK/out/BUILDINFO.txt" \
+            "$WORK"/out/*.tar.zst "$WORK/out/SHA256SUMS" "$WORK/out/BUILDINFO.txt" \
+            "$WORK/dl/$LO_TARBALL" "$WORK/dl/$LO_TARBALL.asc" \
+            "$WORK/out/libreoffice-$LO_VERSION-external-sources.tar" \
+            "$WORK/out/build-scripts-$GITHUB_SHA.tar.gz"
