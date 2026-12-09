@@ -1,0 +1,48 @@
+# Adds the app-ready zip (scripts/app-zip.sh) to a release that was built
+# before the zip existed. It repackages the release's own package after
+# checking it against the release's SHA256SUMS; nothing is rebuilt.
+name: Add app zip to a release
+run-name: App zip for ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. lo-26.8.3.1-arm64-v8a-psx6
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify the package
+        run: |
+          set -euo pipefail
+          mkdir -p work && cd work
+          gh release download "$TAG" -p 'psx-lo-android-*.tar.zst' -p SHA256SUMS
+          rm -f psx-lo-android-*-symbols.tar.zst
+          pkg=$(ls psx-lo-android-*.tar.zst)
+          grep " $pkg\$" SHA256SUMS | sha256sum -c -
+          tar --zstd -xf "$pkg"
+          echo "NAME=${pkg%.tar.zst}" >> "$GITHUB_ENV"
+      - name: Make the zip and add it to the release
+        run: |
+          set -euo pipefail
+          cd work
+          ../scripts/app-zip.sh "$NAME" "$NAME-app.zip"
+          if grep -q " $NAME-app.zip\$" SHA256SUMS; then
+            echo "error: the release already has an app zip" >&2; exit 1
+          fi
+          sha256sum "$NAME-app.zip" >> SHA256SUMS
+          gh release upload "$TAG" "$NAME-app.zip"
+          gh release upload "$TAG" SHA256SUMS --clobber
+          grep " $NAME-app.zip\$" SHA256SUMS

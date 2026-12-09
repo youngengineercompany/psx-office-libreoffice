@@ -102,7 +102,8 @@ cp "$PKG/BUILDINFO.txt" "$OUT/BUILDINFO.txt"
 
 tar -C "$OUT" -cf - "$NAME" | zstd -q -19 -T0 -o "$OUT/$NAME.tar.zst"
 tar -C "$OUT" -cf - "$NAME-symbols" | zstd -q -19 -T0 -o "$OUT/$NAME-symbols.tar.zst"
-(cd "$OUT" && sha256sum "$NAME.tar.zst" "$NAME-symbols.tar.zst" > SHA256SUMS)
+"$REPO/scripts/app-zip.sh" "$PKG" "$OUT/$NAME-app.zip"
+(cd "$OUT" && sha256sum "$NAME.tar.zst" "$NAME-symbols.tar.zst" "$NAME-app.zip" > SHA256SUMS)
 
-du -sh "$PKG/jniLibs" "$PKG/assets" "$OUT/$NAME.tar.zst"
+du -sh "$PKG/jniLibs" "$PKG/assets" "$OUT/$NAME.tar.zst" "$OUT/$NAME-app.zip"
 echo "package: $OUT/$NAME.tar.zst"

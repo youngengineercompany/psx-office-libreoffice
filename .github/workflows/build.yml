@@ -188,6 +188,7 @@ jobs:
           name: psx-lo-android-${{ env.ANDROID_ABI }}-${{ env.LO_VERSION }}
           path: |
             ${{ env.WORK }}/out/*.tar.zst
+            ${{ env.WORK }}/out/*-app.zip
             ${{ env.WORK }}/out/SHA256SUMS
             ${{ env.WORK }}/out/BUILDINFO.txt
           compression-level: 0
@@ -206,7 +207,7 @@ jobs:
           gh release create "$tag" \
             --title "LibreOffice $LO_VERSION for Android $ANDROID_ABI (PSX Office build $GITHUB_RUN_NUMBER)" \
             --notes-file "$WORK/out/BUILDINFO.txt" \
-            "$WORK"/out/*.tar.zst "$WORK/out/SHA256SUMS" "$WORK/out/BUILDINFO.txt" \
+            "$WORK"/out/*.tar.zst "$WORK"/out/*-app.zip "$WORK/out/SHA256SUMS" "$WORK/out/BUILDINFO.txt" \
             "$WORK/dl/$LO_TARBALL" "$WORK/dl/$LO_TARBALL.asc" \
             "$WORK/out/libreoffice-$LO_VERSION-external-sources.tar" \
             "$WORK/out/build-scripts-$GITHUB_SHA.tar.gz"
