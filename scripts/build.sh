@@ -66,6 +66,13 @@ if grep -E '^export ENABLE_POPPLER=TRUE' config_host.mk; then
   exit 1
 fi
 
+# The Android Makefile only runs Gradle (and so only makes the APK we package)
+# when Java is enabled. --disable-scripting, for one, turns Java off.
+if ! grep -qE '^export ENABLE_JAVA=TRUE' config_host.mk; then
+  echo "error: Java is disabled, so no APK would be built (check autogen.input)" >&2
+  exit 1
+fi
+
 echo "fetching external sources (log: $LOGS/fetch.log)"
 if ! make fetch > "$LOGS/fetch.log" 2>&1; then
   tail -n 60 "$LOGS/fetch.log"
@@ -114,7 +121,10 @@ set -e
 
 ccache --show-stats
 case "$RC" in
-  0)   echo "build finished" ;;
+  0)   if ! compgen -G "android/source/build/outputs/apk/*/release/*-release-unsigned.apk" > /dev/null; then
+         tail -n 60 "$LOGS/make.log"; echo "error: make finished but no release APK was produced" >&2; exit 1
+       fi
+       echo "build finished" ;;
   124|137) echo "build stopped at the time budget; run again to continue"; exit 124 ;;
   *)   tail -n 120 "$LOGS/make.log"; echo "build failed (exit $RC)"; exit "$RC" ;;
 esac

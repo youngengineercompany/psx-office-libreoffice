@@ -9,5 +9,6 @@
 --enable-ccache
 --without-doxygen
 --disable-online-update
---disable-scripting
+--disable-scripting-beanshell
+--disable-scripting-javascript
 --disable-coinmp

@@ -16,7 +16,7 @@ See [NOTICE.md](NOTICE.md) for where to get the complete source code of any ship
 | Android NDK | 28.2.13676358 (64-bit libraries are checked for 16 KB page alignment) |
 | ABIs | arm64-v8a and armeabi-v7a, built separately |
 | Patches | [`patches/`](patches/): `0001` skips the upstream viewer app's lint step; `0002` leaves Calc out of the library (PSX Office has its own spreadsheet viewer) |
-| Left out to save size | Calc, macro scripting (`--disable-scripting`: Basic/VBA never run), the CoinMP solver |
+| Left out to save size | Calc, the BeanShell and JavaScript script engines (macros are never run), the CoinMP solver |
 
 Upstream's Android build links LibreOffice and its UNO components statically into one
 `liblo-native-code.so`, then assembles the LibreOffice Viewer APK. The package step takes the
