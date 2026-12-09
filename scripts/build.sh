@@ -85,14 +85,30 @@ else
   echo "building (log: $LOGS/make.log)"
 fi
 
-set +e
-"${TIMEOUT[@]}" make build >> "$LOGS/make.log" 2>&1 &
-MAKE_PID=$!
 # Progress for the CI log: one line per finished module, not one per compiled file.
 tail -n 0 -F "$LOGS/make.log" 2>/dev/null | grep --line-buffered -E '^\[build (MOD|ALL|MAK)\]' &
 TAIL_PID=$!
-wait "$MAKE_PID"
-RC=$?
+# The last step (the upstream Gradle build) downloads build tools from Maven repositories,
+# which sometimes refuse shared CI addresses (HTTP 429) or time out. make resumes where it
+# stopped, so a failed download is retried a few times before the build counts as failed.
+set +e
+for TRY in 1 2 3 4; do
+  MARK=$(wc -l < "$LOGS/make.log")
+  if [ "${#TIMEOUT[@]}" -gt 0 ]; then
+    LEFT=$(( BUDGET - ($(date +%s) - START) ))
+    [ "$LEFT" -gt 120 ] || { RC=124; break; }
+    TIMEOUT=(timeout --signal=TERM --kill-after=300 "$LEFT")
+  fi
+  "${TIMEOUT[@]}" make build >> "$LOGS/make.log" 2>&1
+  RC=$?
+  [ "$RC" -eq 0 ] || [ "$RC" -eq 124 ] || [ "$RC" -eq 137 ] && break
+  if tail -n +"$((MARK + 1))" "$LOGS/make.log" | grep -q -E 'status code (429|5[0-9][0-9])|Could not (GET|HEAD|resolve)|Connection (reset|refused|timed out)|Read timed out'; then
+    echo "network error during the build (try $TRY); retrying in $(( TRY * 90 )) s"
+    sleep $(( TRY * 90 ))
+    continue
+  fi
+  break
+done
 kill "$TAIL_PID" 2>/dev/null
 set -e
 

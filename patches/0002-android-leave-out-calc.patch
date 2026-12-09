@@ -1,0 +1,73 @@
+Leave LibreOffice Calc out of the Android library.
+
+PSX Office shows spreadsheets with its own viewer, so no Calc component is registered
+in native-code.cxx: the calc group is not passed to native-code.py, and the Calc ODF
+exporters and filter dialog are taken out of the edit group. Without references from
+native-code.cxx the linker drops the Calc code from liblo-native-code.so. Spreadsheets
+embedded in Word or PowerPoint files still show their stored preview image.
+
+Three services listed under calc are also used by Writer and Impress (the number
+formatter and the sound handler), so they move to the core group.
+
+Applies to: solenv/bin/native-code.py and android/source/Makefile (MPL-2.0),
+LibreOffice 26.8.3.1, after 0001.
+
+--- a/solenv/bin/native-code.py
++++ b/solenv/bin/native-code.py
+@@ -24,6 +24,12 @@
+     ]
+ 
+ core_constructor_list = [
++# Used by Writer and Impress too; kept when the calc group is left out (PSX Office).
++# avmedia/util/avmedia.component
++    ("com_sun_star_comp_framework_SoundHandler_get_implementation", "#if HAVE_FEATURE_AVMEDIA"),
++# svl/util/svl.component
++    "com_sun_star_uno_util_numbers_SvNumberFormatsSupplierServiceObject_get_implementation",
++    "com_sun_star_uno_util_numbers_SvNumberFormatterServiceObject_get_implementation",
+ # animations/source/animcore/animcore.component
+     "com_sun_star_animations_AnimatePhysics_get_implementation",
+ # basic/util/sb.component
+@@ -575,13 +581,6 @@
+ # i18npool/util/i18npool.component
+     "com_sun_star_i18n_InputSequenceChecker_get_implementation",
+     "com_sun_star_i18n_OrdinalSuffix_get_implementation",
+-# sc/util/sc.component
+-    "Calc_XMLOasisContentExporter_get_implementation",
+-    "Calc_XMLOasisExporter_get_implementation",
+-    "Calc_XMLOasisMetaExporter_get_implementation",
+-    "Calc_XMLOasisSettingsExporter_get_implementation",
+-    "Calc_XMLOasisStylesExporter_get_implementation",
+-    "Calc_FilterOptionsDialog_get_implementation",
+ # starmath/util/sm.component
+     "Math_XMLContentExporter_get_implementation",
+     "Math_XMLOasisMetaExporter_get_implementation",
+@@ -615,8 +614,6 @@
+     ]
+ 
+ calc_constructor_list = [
+-# avmedia/util/avmedia.component
+-    ("com_sun_star_comp_framework_SoundHandler_get_implementation", "#if HAVE_FEATURE_AVMEDIA"),
+ # sc/util/sc.component
+     "ScPanelFactory_get_implementation",
+     "Calc_SpreadsheetDocument_get_implementation",
+@@ -648,9 +645,6 @@
+     "scaddins_ScaDateAddIn_get_implementation",
+ # scaddins/source/pricing/pricing.component
+     "scaddins_ScaPricingAddIn_get_implementation",
+-# svl/util/svl.component
+-    "com_sun_star_uno_util_numbers_SvNumberFormatsSupplierServiceObject_get_implementation",
+-    "com_sun_star_uno_util_numbers_SvNumberFormatterServiceObject_get_implementation",
+ # scripting/source/vbaevents/vbaevents.component
+     ("ooo_vba_VBAToOOEventDesc_get_implementation", "#if HAVE_FEATURE_SCRIPTING"),
+     ("ooo_vba_EventListener_get_implementation", "#if HAVE_FEATURE_SCRIPTING"),
+--- a/android/source/Makefile
++++ b/android/source/Makefile
+@@ -14,7 +14,7 @@
+ 
+ native-code.cxx: $(SRCDIR)/solenv/bin/native-code.py
+ 	@echo "[build PY ] $@"
+-	$< -j -g core -g writer -g calc -g draw -g edit > $@
++	$< -j -g core -g writer -g draw -g edit > $@
+ 
+ install:
+ 	if test "$$ENABLE_ANDROID_LOK" != "TRUE" ; then ../gradlew $(if $(verbose),--info) $(if $(versionCode),-PcmdVersionCode=$(versionCode)) install$(if $(DISABLE_UI),StrippedUI)$(if $(ENABLE_ANDROID_EDITING),Editing)Debug ; fi
