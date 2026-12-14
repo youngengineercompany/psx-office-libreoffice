@@ -4,7 +4,7 @@
 # work already done into cache hits.
 #
 # usage: scripts/build-ios.sh <work-root> [time-budget-seconds]
-# needs: macOS with Xcode (iphoneos SDK), Homebrew autoconf automake libtool pkg-config gperf
+# needs: macOS with Xcode (iphoneos SDK), Homebrew autoconf automake libtool gperf (and NO pkg-config on PATH)
 #        bison flex ccache coreutils gnupg, and GNU coreutils first on PATH (timeout, nproc).
 # exit:  0 finished, 124 stopped at the time budget (run again to continue), other = failure.
 set -euo pipefail

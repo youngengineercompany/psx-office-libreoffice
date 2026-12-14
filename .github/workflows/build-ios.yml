@@ -64,7 +64,7 @@ jobs:
           # LibreOffice's configure stops on Homebrew's pkg-config ("bogus pkg-config"):
           # on Apple platforms it uses its bundled libraries, so take it out of PATH.
           brew uninstall --ignore-dependencies --force pkgconf pkg-config >/dev/null 2>&1 || true
-          ! command -v pkg-config && ! command -v pkgconf
+          if command -v pkg-config || command -v pkgconf; then echo "pkg-config is still on PATH"; exit 1; fi
           {
             echo "$(brew --prefix make)/libexec/gnubin"
             echo "$(brew --prefix coreutils)/libexec/gnubin"
