@@ -73,3 +73,18 @@ one work directory per ABI.
 
 This build is not made or endorsed by The Document Foundation. "LibreOffice" is a trademark of
 The Document Foundation, used here only to identify the software.
+
+## iOS
+
+`.github/workflows/build-ios.yml` builds the same LibreOffice release for iOS devices (arm64,
+`--with-distro=LibreOfficeiOS`) on GitHub's macOS runners, chained across runs with a
+compiler cache like the Android build. `patches/0003-ios-leave-out-calc.patch` leaves Calc
+out, as on Android. `scripts/package-ios.sh` publishes:
+
+- `PsxLibreOffice-<version>-ios-arm64.xcframework.zip`: one static library with every
+  LibreOffice library and the component table, plus the LibreOfficeKit headers. The entry
+  point is `libreofficekit_hook_2(install_path, user_profile_url)`.
+- `psx-lo-ios-resources-<version>.zip`: the files LibreOffice reads at run time.
+
+Each release also carries the exact LibreOffice source tarball, its signature, every external
+source tarball and these build scripts (MPL-2.0 source offer).

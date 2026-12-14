@@ -1,0 +1,20 @@
+Leave LibreOffice Calc out of the iOS library.
+
+Same trim as 0002 for Android: PSX Office shows spreadsheets with its own viewer, so the
+calc group is not passed to native-code.py and no Calc component is registered in
+native-code.h. Nothing references the Calc code, so the linker leaves it out of the app.
+The services Writer and Impress share with Calc were moved to the core group by 0002.
+
+Applies to: ios/CustomTarget_iOS_setup.mk (MPL-2.0)
+
+--- a/ios/CustomTarget_iOS_setup.mk
++++ b/ios/CustomTarget_iOS_setup.mk
+@@ -50,7 +50,7 @@
+ 
+ 	# generate native-code.h (used by LibreOffice.c)
+ 	xcrun python3 $(SRCDIR)/solenv/bin/native-code.py \
+-	    -C -g core -g writer -g calc -g draw -g edit \
++	    -C -g core -g writer -g draw -g edit \
+ 	    > $(IOSGEN)/native-code.h
+ 
+ 	# copy resource files used to start/run LibreOffice
